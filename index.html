@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>TOD-DBD — Escala de Comportamentos Opositores e Desafiadores</title>
+<meta name="description" content="Escala de Comportamentos Opositores e Desafiadores — Versão Pais/Cuidadores. Integrada Neuropsicologia.">
+<style>
+:root{
+  --bg:#0f172a;--card:#111827;--line:#1f2937;
+  --text:#e5e7eb;--muted:#94a3b8;
+  --pri:#4f46e5;--ok:#22c55e;--err:#ef4444;--chip:#0b1220;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:var(--bg);color:var(--text);
+  font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,Ubuntu;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
+}
+.wrap{max-width:1000px;margin:24px auto;padding:0 16px}
+.card{
+  background:var(--card);border:1px solid var(--line);
+  border-radius:14px;padding:20px;box-shadow:0 0 10px #0004;
+}
+h1{font-size:1.35rem;margin-bottom:4px}
+.muted{color:var(--muted)}
+.grid-info{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+@media(max-width:720px){.grid-info{grid-template-columns:1fr}}
+.info{
+  background:var(--chip);border:1px solid var(--line);
+  border-radius:10px;padding:10px;
+}
+.info b{display:block;color:#cbd5e1;margin-bottom:4px}
+.q{
+  border:1px solid var(--line);border-radius:12px;
+  background:var(--chip);padding:12px;margin-bottom:10px;
+}
+.q h3{margin:0 0 6px;font-size:.95rem}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+label.opt{
+  display:flex;align-items:center;gap:6px;
+  background:#111827;border:1px solid #1f2937;
+  border-radius:9px;padding:6px 10px;cursor:pointer;
+}
+label.opt:has(input[type="radio"]:checked){
+  background:var(--pri);border-color:var(--pri);color:#fff;
+}
+label.opt input{accent-color:var(--pri)}
+.btn{
+  display:inline-flex;align-items:center;gap:6px;
+  background:var(--ok);border:none;border-radius:10px;
+  color:#fff;padding:10px 14px;cursor:pointer;font-weight:600;
+}
+.btn:disabled{opacity:.6;cursor:not-allowed}
+.msg{margin:10px 0;padding:10px;border-radius:8px}
+.okbox{background:#052e1a;border:1px solid #114d2a;color:#b3f7c1}
+.errbox{background:#3b0d0d;border:1px solid #5b1919;color:#ffd0d0}
+.warnbox{background:#3a2903;border:1px solid #5c4307;color:#ffe6b0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>TOD-DBD — Escala de Comportamentos Opositores e Desafiadores</h1>
+    <p class="muted">
+      Para cada comportamento, marque o quanto ele foi observado na criança ou adolescente nas últimas semanas.  
+      As opções são: <b>Nada</b>, <b>Pouco</b>, <b>Muito</b> e <b>Demais</b>.
+    </p>
+
+    <div id="pacInfo" class="grid-info" style="display:none;"></div>
+
+    <form id="form" style="display:none;">
+      <div id="qs"></div>
+      <div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <button id="btnSubmit" class="btn" type="submit">Enviar respostas</button>
+        <div id="progress" class="muted"></div>
+      </div>
+      <div id="msg" class="msg" style="display:none"></div>
+    </form>
+
+    <div id="alert" class="msg" style="display:none"></div>
+  </div>
+</div>
+
+<script>
+// =============================
+// CONFIGURAÇÃO GERAL — TOD/DBD
+// =============================
+const SHEETDB_BASE = "https://sheetdb.io/api/v1/8pmdh33s9fvy8";
+const SHEETS = {
+  PATIENTS:"Patients",
+  TOKENS:"LinkTokens",
+  SCORES:"Scores_TOD_DBD_PAIS"
+};
+const CODE = "TOD_DBD_PAIS";
+const SOURCE = "pais/cuidadores";
+const PORTAL_URL = "https://integradaneuropsicologia.github.io/formularios/";
+
+const $ = s=>document.querySelector(s);
+const qs = k=>new URLSearchParams(location.search).get(k)||"";
+const onlyDigits = s=>(s||"").replace(/\D+/g,"");
+const AUTOSAVE_KEY = `${CODE}_${qs("token")||"no_token"}`;
+
+// =============================
+// FUNÇÕES AUXILIARES
+// =============================
+function setBox(id,t,k="ok"){
+  const e=$(id);if(!e)return;
+  e.textContent=t;
+  e.className="msg "+(k==="ok"?"okbox":k==="warn"?"warnbox":"errbox");
+  e.style.display="block";
+}
+function hideBox(id){const e=$(id);if(e){e.style.display="none";e.textContent="";}}
+function fmtDateISO(i){
+  if(!i)return"";const [y,m,d]=i.split("-");
+  return(y&&m&&d)?`${d}/${m}/${y}`:i;
+}
+async function GET(u){const r=await fetch(u);if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}
+async function POST(u,b){
+  const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+  if(!r.ok)throw new Error(await r.text());return r.json();
+}
+async function PATCH(u,b){
+  const r=await fetch(u,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+  if(!r.ok)throw new Error(await r.text());return r.json();
+}
+async function sheetSearch(s,p){const usp=new URLSearchParams(p);return GET(`${SHEETDB_BASE}/search?sheet=${encodeURIComponent(s)}&${usp.toString()}`);}
+async function sheetCreate(s,row){return POST(`${SHEETDB_BASE}?sheet=${encodeURIComponent(s)}`,{data:[row]});}
+async function sheetPatchBy(s,c,v,d){return PATCH(`${SHEETDB_BASE}/${encodeURIComponent(c)}/${encodeURIComponent(v)}?sheet=${encodeURIComponent(s)}`,{data:d});}
+function goPortalWithToken(){
+  const t=qs("token");
+  const sep=PORTAL_URL.includes("?")?"&":"?";
+  location.href=PORTAL_URL+sep+"token="+encodeURIComponent(t);
+}
+
+// =============================
+// VARIÁVEIS GLOBAIS
+// =============================
+let patient=null,CPF="",startAt=Date.now();
+
+// =============================
+// BOOT
+// =============================
+(async function boot(){
+  try{
+    const TOKEN=qs("token");
+    if(!TOKEN){setBox("#alert","Link inválido (sem token).","err");return;}
+    const trows=await sheetSearch(SHEETS.TOKENS,{token:TOKEN});
+    if(!trows?.length)throw new Error("Token inválido ou expirado.");
+    const tokenRow=trows[0];
+    const disabled=String(tokenRow.disabled||"não").toLowerCase()==="sim";
+    const expired=tokenRow.expires_at&&(Date.parse(tokenRow.expires_at)<Date.now());
+    if(disabled||expired)throw new Error("Token desativado/expirado.");
+
+    CPF=onlyDigits(tokenRow.cpf||"");
+    if(!CPF)throw new Error("Token sem CPF vinculado.");
+    const prows=await sheetSearch(SHEETS.PATIENTS,{cpf:CPF});
+    if(!prows?.length)throw new Error("Paciente não encontrado.");
+    patient=prows[0];
+    const allowed=String(patient[CODE]||"").toLowerCase()==="sim";
+    if(!allowed){setBox("#alert","Formulário não liberado para este paciente.","err");return;}
+
+    const already=await sheetSearch(SHEETS.SCORES,{cpf:CPF,code:CODE});
+    const flagDone=String(patient[`${CODE}_FEITO`]||"").toLowerCase()==="sim";
+    if(already?.length||flagDone){
+      setBox("#alert","Formulário já respondido. Voltando ao portal…","ok");
+      setTimeout(goPortalWithToken,1200);return;
+    }
+
+    renderPatientInfo();
+    $("#form").style.display="block";
+    $("#pacInfo").style.display="grid";
+    hideBox("#alert");
+    startAt=Date.now();
+  }catch(err){
+    console.error(err);
+    setBox("#alert",err.message||"Falha ao abrir o formulário.","err");
+  }
+})();
+function renderPatientInfo(){
+  const g=$("#pacInfo");
+  g.innerHTML="";
+  const info=[["Nome",patient.nome||"-"],["Nascimento",fmtDateISO(patient.data_nascimento)]];
+  for(const [k,v]of info){
+    const d=document.createElement("div");
+    d.className="info";
+    d.innerHTML=`<b>${k}</b><div>${v||"-"}</div>`;
+    g.appendChild(d);
+  }
+}
+// =============================
+// PARTE 2 — PERGUNTAS E LÓGICA
+// =============================
+
+// --- Lista de perguntas (45 itens) ---
+const QUESTIONS = [
+"Frequentemente interrompe ou se intromete nas atividades dos outros (em geral as conversas ou atividades lúdicas e jogos).",
+"Tem fugido de sua casa ou escola pelo menos 2 vezes quando ainda vive com seus pais ou cuidadores (ou uma vez sem retornar por um longo período).",
+"Frequentemente argumenta desnecessariamente com adultos.",
+"Frequentemente tenta obter vantagens ou favores ou evitar obrigações.",
+"Frequentemente inicia luta corporal ou brigas com seus parentes de casa.",
+"Tem sido fisicamente cruel com as pessoas.",
+"Fala excessivamente.",
+"Tem roubado itens ou coisas.",
+"Distrai-se fácil por estímulos.",
+"Frequentemente se engaja em atividades físicas perigosas sem considerar os riscos e sem noção de perigo.",
+"Frequentemente mata aulas (antes dos 13 anos).",
+"Inquietude excessiva com as mãos e os pés e durante postura sentada.",
+"É rancorosamente vingativo.",
+"Frequentemente usa linguagem obscena.",
+"Frequentemente responsabiliza os outros pelos seus erros ou comportamentos inadequados.",
+"Tem deliberadamente destruído as propriedades dos outros.",
+"Frequentemente desafia ou se recusa concordar com opiniões ou regras de adultos.",
+"Parece frequentemente não atender quando se fala diretamente com ele(a).",
+"Frequentemente responde precocemente antes das perguntas serem completadas.",
+"Frequentemente inicia lutas físicas e brigas com pessoas que não conhece ou que vivem na sua escola ou vizinhança.",
+"Frequentemente pula de uma atividade para outra.",
+"Tem frequentemente dificuldade de participar de uma atividade em silêncio.",
+"Frequentemente falha em cumprir atividades que exigem observação de detalhes e comete erros na escola, em casa e/ou com os trabalhos.",
+"Frequentemente emburra e aborrece por pouca coisa.",
+"Frequentemente levanta ou anda em momentos em que se espera que fique sentado e tranquilo.",
+"Frequentemente é sensível e facilmente se aborrece com os outros.",
+"Frequentemente não segue instruções e fracassa em tarefas escolares, trabalhos ou pesquisas (não por comportamento opositivo ou por não entender as instruções).",
+"Temperamento explosivo facilmente.",
+"Tem frequente dificuldade em sustentar a atenção em tarefas ou atividades lúdicas.",
+"Tem dificuldade em esperar sua vez.",
+"Forçou ou força alguém a manter relações sexuais.",
+"Aplica bullying, intimida ou ameaça as pessoas.",
+"Frequentemente quer sempre chegar logo na frente e faz as coisas correndo.",
+"Frequentemente perde coisas, objetos necessários para tarefas e atividades (brinquedos, materiais escolares, lápis, livros, etc.).",
+"Frequentemente se agita e corre excessivamente em situações nas quais não se recomenda (em adolescentes e adultos, pode ser em situações onde se espera descanso).",
+"Aplica atos cruéis com animais.",
+"Frequentemente evita, não gosta ou fica relutante para se engajar em atividades.",
+"Fica fora de casa com frequência mesmo com a proibição dos pais, começando antes dos 13 anos.",
+"Deliberadamente aborrece as pessoas.",
+"Tem roubado de forma a confrontar com a vítima (assalto, puxar objetos, extorsão, roubo à mão armada).",
+"Estraga deliberadamente coisas, patrimônios, causando sérios danos.",
+"Tem evidente dificuldade em organizar tarefas e atividades sequenciais.",
+"Tem quebrado e devastado muitas coisas da casa, do carro ou da escola.",
+"Frequentemente é esquecido para atividades rotineiras de vida diária.",
+"Tem usado instrumentos ou armas que causaram sérios danos físicos às pessoas ou instituições."
+];
+
+// --- Opções de resposta e pontuação ---
+const OPTIONS = [
+  { label: "Nada", value: 0 },
+  { label: "Pouco", value: 1 },
+  { label: "Muito", value: 2 },
+  { label: "Demais", value: 3 }
+];
+
+// --- Renderização das perguntas ---
+function renderQuestions(){
+  const host=$("#qs");
+  host.innerHTML="";
+  const total=QUESTIONS.length;
+
+  QUESTIONS.forEach((q,idx)=>{
+    const n=String(idx+1).padStart(3,"0");
+    const wrap=document.createElement("div");
+    wrap.className="q";
+    wrap.innerHTML=`<h3>${idx+1}. ${q}</h3>`;
+    const opts=document.createElement("div");
+    opts.className="opts";
+    OPTIONS.forEach((opt,i)=>{
+      const id=`q${n}_${i}`;
+      const l=document.createElement("label");
+      l.className="opt";
+      l.innerHTML=`<input type="radio" name="q${n}" id="${id}" value="${opt.value}" required><span>${opt.label}</span>`;
+      opts.appendChild(l);
+    });
+    wrap.appendChild(opts);
+    host.appendChild(wrap);
+  });
+
+  const updateProg=()=>{
+    let ans=0;
+    for(let i=1;i<=total;i++){
+      const n=String(i).padStart(3,"0");
+      if(document.querySelector(`input[name="q${n}"]:checked`))ans++;
+    }
+    $("#progress").textContent=`${ans}/${total} respondidas`;
+  };
+  host.addEventListener("change",()=>{updateProg();autosaveAnswers();});
+  updateProg();
+}
+renderQuestions();
+
+// --- Autosave local ---
+function autosaveAnswers(){
+  const store={};
+  for(let i=1;i<=QUESTIONS.length;i++){
+    const n=String(i).padStart(3,"0");
+    const sel=document.querySelector(`input[name="q${n}"]:checked`);
+    if(sel)store[i]=sel.value;
+  }
+  localStorage.setItem(AUTOSAVE_KEY,JSON.stringify(store));
+}
+function restoreAutosave(){
+  try{
+    const raw=localStorage.getItem(AUTOSAVE_KEY);
+    if(!raw)return;
+    const data=JSON.parse(raw);
+    Object.entries(data).forEach(([k,v])=>{
+      const n=String(k).padStart(3,"0");
+      const el=document.querySelector(`input[name="q${n}"][value="${v}"]`);
+      if(el)el.checked=true;
+    });
+  }catch(_){}
+}
+restoreAutosave();
+
+// --- Envio ---
+let sending=false;
+$("#form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  if(sending)return;
+  sending=true;
+  hideBox("#msg");
+  const btn=$("#btnSubmit");
+  const original=btn.textContent;
+  btn.disabled=true;btn.textContent="Enviando…";
+
+  try{
+    const answers={};
+    for(let i=0;i<QUESTIONS.length;i++){
+      const n=String(i+1).padStart(3,"0");
+      const sel=document.querySelector(`input[name="q${n}"]:checked`);
+      answers[i+1]=sel?Number(sel.value):null;
+    }
+
+    // Soma total
+    let total=0;
+    Object.values(answers).forEach(v=>{if(v!=null)total+=v;});
+
+    // Interpretação
+    const interpret = total>3 ? "Positivo para TOD" : "Negativo para TOD";
+
+    // Montagem das respostas
+    const questionsStr = QUESTIONS.map((txt,idx)=>{
+      const ans=answers[idx+1];
+      const label=OPTIONS.find(o=>o.value==ans)?.label||"Sem resposta";
+      return `${idx+1}. ${txt} => ${label}`;
+    }).join(" | ");
+
+    const durationSec=Math.round((Date.now()-startAt)/1000);
+    const row={
+      result_id:`${patient.cpf}_${CODE}_${Date.now()}`,
+      token:qs("token"),
+      cpf:patient.cpf,
+      code:CODE,
+      source:SOURCE,
+      submitted_at:new Date().toISOString(),
+      questions:questionsStr,
+      categoria:`Pontuação total: ${total} | Interpretação: ${interpret}`,
+      metrics:JSON.stringify({total,answers,duration_sec:durationSec})
+    };
+
+    await sheetCreate(SHEETS.SCORES,row);
+    await sheetPatchBy(SHEETS.PATIENTS,"cpf",patient.cpf,{
+      [`${CODE}_FEITO`]:"sim",
+      [`${CODE}_FEITO_AT`]:new Date().toISOString()
+    });
+    localStorage.removeItem(AUTOSAVE_KEY);
+    setBox("#msg","Formulário enviado com sucesso. Retornando ao portal…","ok");
+    setTimeout(goPortalWithToken,1500);
+  }catch(err){
+    console.error(err);
+    setBox("#msg",err.message||"Falha ao enviar. Tente novamente.","err");
+    sending=false;
+    btn.disabled=false;
+    btn.textContent=original;
+  }
+});
+</script>
+</body>
+</html>
